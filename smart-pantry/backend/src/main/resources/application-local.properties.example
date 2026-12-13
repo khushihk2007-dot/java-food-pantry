@@ -1,0 +1,4 @@
+# Copy this file to application-local.properties (gitignored) OR set DB_URL, DB_USERNAME, DB_PASSWORD as environment variables.
+spring.datasource.url=jdbc:postgresql://aws-0-REGION.pooler.supabase.com:5432/postgres?sslmode=require
+spring.datasource.username=postgres.YOUR_PROJECT_REF
+spring.datasource.password=YOUR_DATABASE_PASSWORD

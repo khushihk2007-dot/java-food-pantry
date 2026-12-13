@@ -1,0 +1,12 @@
+{
+  "name": "smart-pantry",
+  "version": "1.0.0",
+  "description": "Smart Pantry – Food Waste Management System (Frontend & Playwright Tests)",
+  "scripts": {
+    "dev": "python -m http.server 8085 --bind 127.0.0.1 --directory smart-pantry/frontend",
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.59.1"
+  }
+}
