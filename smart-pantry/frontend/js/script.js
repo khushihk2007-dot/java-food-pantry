@@ -1,13 +1,66 @@
 /* ==========================================================================
    Smart Pantry - Frontend JavaScript (Beginner-Friendly Vanilla JS)
-   Note: Currently uses TEMPORARY SAMPLE DATA stored in memory.
-   In the next stage, this data will come from our Java Spring Boot API
-   connected to Supabase PostgreSQL via JDBC.
+   Dashboard is integrated with the Java Spring Boot REST API
+   at http://localhost:8080 (connected to Supabase PostgreSQL via JDBC).
    ========================================================================== */
 
-// ---------------------- 1. HELPER FOR SAMPLE DATES ----------------------
-// Returns a YYYY-MM-DD date string relative to today so sample statuses
-// (Expired, Expiring Soon, Fresh) always preview properly.
+// ---------------------- 1. BACKEND API SETUP & HELPERS ----------------------
+const API_BASE_URL = "http://localhost:8080";
+
+// Reusable helper to call the Spring Boot REST API and handle HTTP errors
+async function fetchJson(endpoint, options = {}) {
+  const config = {
+    headers: {
+      "Content-Type": "application/json",
+      ...(options.headers || {})
+    },
+    ...options
+  };
+
+  try {
+    const response = await fetch(API_BASE_URL + endpoint, config);
+
+    let data = null;
+    const contentType = response.headers.get("content-type") || "";
+    if (contentType.includes("application/json")) {
+      data = await response.json();
+    } else {
+      const text = await response.text();
+      data = text ? { message: text } : null;
+    }
+
+    if (!response.ok) {
+      const message =
+        (data && (data.error || data.message)) ||
+        `Request failed with HTTP status ${response.status}.`;
+      throw new Error(message);
+    }
+
+    return data;
+  } catch (error) {
+    const friendlyMessage =
+      error.message === "Failed to fetch"
+        ? "Cannot connect to backend at http://localhost:8080. Please start the Spring Boot server."
+        : error.message;
+    showToast(friendlyMessage);
+    throw new Error(friendlyMessage);
+  }
+}
+
+// Holds live dashboard data loaded from the Spring Boot backend
+const dashboardState = {
+  summary: {
+    totalPantryItems: 0,
+    freshItems: 0,
+    expiringSoonItems: 0,
+    expiredItems: 0
+  },
+  pantryItems: [],
+  expiringItems: [],
+  hasError: false
+};
+
+// Returns a YYYY-MM-DD date string relative to today for local preview sections
 function getRelativeDate(daysOffset) {
   const date = new Date();
   date.setDate(date.getDate() + daysOffset);
@@ -17,25 +70,18 @@ function getRelativeDate(daysOffset) {
   return `${year}-${month}-${day}`;
 }
 
-// ---------------------- 2. TEMPORARY SAMPLE DATA ----------------------
-// TODO: Replace this array with fetch() calls to Java backend (/api/pantry)
-let pantryItems = [
-  { id: 1, name: "Fresh Spinach", category: "Vegetable", quantity: 1, unit: "packets", purchaseDate: getRelativeDate(-4), expiryDate: getRelativeDate(1) },
-  { id: 2, name: "Whole Milk", category: "Dairy", quantity: 1, unit: "litre", purchaseDate: getRelativeDate(-5), expiryDate: getRelativeDate(2) },
-  { id: 3, name: "Whole Wheat Bread", category: "Other", quantity: 1, unit: "packets", purchaseDate: getRelativeDate(-4), expiryDate: getRelativeDate(0) },
-  { id: 4, name: "Greek Yogurt", category: "Dairy", quantity: 2, unit: "packets", purchaseDate: getRelativeDate(-10), expiryDate: getRelativeDate(-2) },
-  { id: 5, name: "Brown Rice", category: "Grain", quantity: 2, unit: "kg", purchaseDate: getRelativeDate(-15), expiryDate: getRelativeDate(25) },
-  { id: 6, name: "Ripe Apples", category: "Fruit", quantity: 6, unit: "pieces", purchaseDate: getRelativeDate(-3), expiryDate: getRelativeDate(7) },
-  { id: 7, name: "Ripe Tomatoes", category: "Vegetable", quantity: 5, unit: "pieces", purchaseDate: getRelativeDate(-2), expiryDate: getRelativeDate(3) },
-  { id: 8, name: "Canned Chickpeas", category: "Packaged Food", quantity: 3, unit: "packets", purchaseDate: getRelativeDate(-20), expiryDate: getRelativeDate(90) }
-];
-
-// Counter for next item ID when adding new items locally
-let nextPantryId = 9;
+// ---------------------- 2. APPLICATION STATE ----------------------
+// Pantry items loaded from Java Spring Boot backend (/api/pantry -> Supabase food_items)
+let pantryItems = [];
 
 // Stores the item ID and list type ("pantry" or "shopping") waiting for delete confirmation
 let pendingDeleteId = null;
 let pendingDeleteType = "pantry";
+
+// Guards to prevent duplicate form submissions and double-delete requests
+let isSavingPantryItem = false;
+let isSavingShoppingItem = false;
+let isDeletingPantryItem = false;
 
 // Tracks how many expiring items the user marked as used in this session
 let itemsSavedCount = 2;
@@ -122,13 +168,9 @@ const sampleRecipes = [
   }
 ];
 
-// Temporary shopping list data array
-let shoppingItems = [
-  { id: 1, name: "Butter", quantity: 200, unit: "g", purchased: false },
-  { id: 2, name: "Garlic", quantity: 1, unit: "packets", purchased: false },
-  { id: 3, name: "Banana", quantity: 6, unit: "pieces", purchased: true }
-];
-let nextShoppingId = 4;
+// Shopping list items loaded from Java Spring Boot backend (/api/shopping -> Supabase shopping_items)
+let shoppingItems = [];
+let shoppingCounts = { total: 0, purchased: 0, pending: 0 };
 
 // Current active filters
 let currentExpiryFilter = "all";
@@ -248,6 +290,22 @@ function switchSection(sectionName) {
   // Recalculate expiry statuses from today's date whenever a section is opened
   renderAll();
 
+  // Refresh live data from the backend when switching sections
+  if (sectionName === "dashboard") {
+    loadDashboard();
+  } else if (
+    sectionName === "pantry" ||
+    sectionName === "expiry" ||
+    sectionName === "use-first"
+  ) {
+    loadPantryItems();
+  } else if (sectionName === "recipes") {
+    loadPantryItems();
+    loadShoppingItems();
+  } else if (sectionName === "shopping") {
+    loadShoppingItems();
+  }
+
   // Close mobile sidebar if open and scroll cleanly to the top
   closeMobileSidebar();
   window.scrollTo(0, 0);
@@ -273,36 +331,84 @@ function renderAll() {
   renderShoppingList();
 }
 
-// 5A. Render Dashboard Summary Cards and Preview Panels
+// Loads all pantry items from the Java backend (/api/pantry)
+async function loadPantryItems() {
+  try {
+    const items = await fetchJson("/api/pantry");
+    pantryItems = Array.isArray(items) ? items : [];
+    renderAll();
+  } catch (error) {
+    // Friendly error toast already displayed by fetchJson()
+  }
+}
+
+// Loads all shopping list items and summary counts from the Java backend
+async function loadShoppingItems() {
+  try {
+    const [items, counts] = await Promise.all([
+      fetchJson("/api/shopping"),
+      fetchJson("/api/shopping/counts")
+    ]);
+    shoppingItems = Array.isArray(items) ? items : [];
+    shoppingCounts = counts || {
+      total: shoppingItems.length,
+      purchased: shoppingItems.filter(function (s) { return s.purchased; }).length,
+      pending: shoppingItems.filter(function (s) { return !s.purchased; }).length
+    };
+    renderShoppingList();
+  } catch (error) {
+    // Friendly error toast already displayed by fetchJson()
+  }
+}
+
+// 5A. Load & Render Dashboard Summary Cards and Preview Panels from Backend
+async function loadDashboard() {
+  try {
+    const [summary, allPantryItems, expiringItems] = await Promise.all([
+      fetchJson("/api/dashboard"),
+      fetchJson("/api/pantry"),
+      fetchJson("/api/pantry/expiry/expiring-soon")
+    ]);
+
+    dashboardState.summary = summary || {
+      totalPantryItems: 0,
+      freshItems: 0,
+      expiringSoonItems: 0,
+      expiredItems: 0
+    };
+    dashboardState.pantryItems = Array.isArray(allPantryItems) ? allPantryItems : [];
+    dashboardState.expiringItems = Array.isArray(expiringItems) ? expiringItems : [];
+    dashboardState.hasError = false;
+
+    // Keep pantryItems synced with the latest backend list and re-render sections
+    pantryItems = dashboardState.pantryItems;
+    renderAll();
+  } catch (error) {
+    dashboardState.hasError = true;
+    renderDashboard();
+  }
+}
+
 function renderDashboard() {
-  let freshCount = 0;
-  let expiringCount = 0;
-  let expiredCount = 0;
+  const summary = dashboardState.summary;
 
-  pantryItems.forEach(function (item) {
-    const status = getExpiryStatus(getDaysRemaining(item.expiryDate));
-    if (status.key === "fresh") freshCount++;
-    else if (status.key === "expiring") expiringCount++;
-    else expiredCount++;
-  });
+  document.getElementById("statTotal").textContent = summary.totalPantryItems ?? 0;
+  document.getElementById("statFresh").textContent = summary.freshItems ?? 0;
+  document.getElementById("statExpiring").textContent = summary.expiringSoonItems ?? 0;
+  document.getElementById("statExpired").textContent = summary.expiredItems ?? 0;
 
-  document.getElementById("statTotal").textContent = pantryItems.length;
-  document.getElementById("statFresh").textContent = freshCount;
-  document.getElementById("statExpiring").textContent = expiringCount;
-  document.getElementById("statExpired").textContent = expiredCount;
-
-  // Priority Use First preview (up to 4 items expiring soonest)
+  // Priority Expiring Soon preview (up to 4 items expiring soonest from backend)
   const useFirstContainer = document.getElementById("dashboardUseFirstList");
-  const urgentItems = pantryItems
-    .filter(function (item) {
-      return getDaysRemaining(item.expiryDate) <= 3;
-    })
+  const urgentItems = dashboardState.expiringItems
+    .slice()
     .sort(function (a, b) {
       return getDaysRemaining(a.expiryDate) - getDaysRemaining(b.expiryDate);
     })
     .slice(0, 4);
 
-  if (urgentItems.length === 0) {
+  if (dashboardState.hasError && dashboardState.expiringItems.length === 0) {
+    useFirstContainer.innerHTML = '<p class="empty-state">Unable to load expiring items from the backend.</p>';
+  } else if (urgentItems.length === 0) {
     useFirstContainer.innerHTML = '<p class="empty-state">Great job! No urgent items expiring right now.</p>';
   } else {
     useFirstContainer.innerHTML = urgentItems
@@ -322,11 +428,18 @@ function renderDashboard() {
       .join("");
   }
 
-  // Recent pantry additions preview (latest 4 items)
+  // Recent pantry additions preview (latest 4 items by ID from backend)
   const recentContainer = document.getElementById("dashboardRecentList");
-  const recentItems = pantryItems.slice(-4).reverse();
+  const recentItems = dashboardState.pantryItems
+    .slice()
+    .sort(function (a, b) {
+      return (b.id || 0) - (a.id || 0);
+    })
+    .slice(0, 4);
 
-  if (recentItems.length === 0) {
+  if (dashboardState.hasError && dashboardState.pantryItems.length === 0) {
+    recentContainer.innerHTML = '<p class="empty-state">Unable to load pantry items from the backend.</p>';
+  } else if (recentItems.length === 0) {
     recentContainer.innerHTML = '<p class="empty-state">Your pantry is empty. Add your first item!</p>';
   } else {
     recentContainer.innerHTML = recentItems
@@ -688,9 +801,9 @@ function renderShoppingList() {
   }).length;
   const pendingCount = totalCount - purchasedCount;
 
-  document.getElementById("shopTotalCount").textContent = totalCount;
-  document.getElementById("shopPendingCount").textContent = pendingCount;
-  document.getElementById("shopPurchasedCount").textContent = purchasedCount;
+  document.getElementById("shopTotalCount").textContent = shoppingCounts.total ?? totalCount;
+  document.getElementById("shopPendingCount").textContent = shoppingCounts.pending ?? pendingCount;
+  document.getElementById("shopPurchasedCount").textContent = shoppingCounts.purchased ?? purchasedCount;
 
   if (shoppingItems.length === 0) {
     tableBody.innerHTML = '<tr><td colspan="6" class="empty-state">Your shopping list is empty. Click "+ Add Item" to add groceries!</td></tr>';
@@ -755,9 +868,10 @@ function closePantryForm() {
   document.getElementById("pantryFormCard").classList.add("hidden");
 }
 
-// Validates form fields and saves either a new item or an edited item
-function handlePantryFormSubmit(event) {
+// Validates form fields and saves either a new item or an edited item via Spring Boot API
+async function handlePantryFormSubmit(event) {
   event.preventDefault();
+  if (isSavingPantryItem) return;
   clearFormError();
 
   const editId = document.getElementById("editItemId").value;
@@ -795,41 +909,44 @@ function handlePantryFormSubmit(event) {
     return;
   }
 
-  if (editId) {
-    // Update existing item in pantryItems array
-    const idNumber = Number(editId);
-    const index = pantryItems.findIndex(function (item) {
-      return item.id === idNumber;
-    });
+  const payload = {
+    name: name,
+    category: category,
+    quantity: quantity,
+    unit: unit,
+    purchaseDate: purchaseDate,
+    expiryDate: expiryDate
+  };
 
-    if (index !== -1) {
-      pantryItems[index] = {
-        id: idNumber,
-        name: name,
-        category: category,
-        quantity: quantity,
-        unit: unit,
-        purchaseDate: purchaseDate,
-        expiryDate: expiryDate
-      };
+  const submitBtn = document.getElementById("formSubmitBtn");
+  isSavingPantryItem = true;
+  submitBtn.disabled = true;
+  submitBtn.textContent = "Saving...";
+
+  try {
+    if (editId) {
+      await fetchJson(`/api/pantry/${editId}`, {
+        method: "PUT",
+        body: JSON.stringify(payload)
+      });
       showToast(`"${name}" updated successfully!`);
+    } else {
+      await fetchJson("/api/pantry", {
+        method: "POST",
+        body: JSON.stringify(payload)
+      });
+      showToast(`"${name}" added to your pantry!`);
     }
-  } else {
-    // Add new item to pantryItems array
-    pantryItems.push({
-      id: nextPantryId++,
-      name: name,
-      category: category,
-      quantity: quantity,
-      unit: unit,
-      purchaseDate: purchaseDate,
-      expiryDate: expiryDate
-    });
-    showToast(`"${name}" added to your pantry!`);
-  }
 
-  closePantryForm();
-  renderAll();
+    closePantryForm();
+    await loadDashboard();
+  } catch (error) {
+    showFormError(error.message);
+  } finally {
+    isSavingPantryItem = false;
+    submitBtn.disabled = false;
+    submitBtn.textContent = "Save";
+  }
 }
 
 // Opens the form pre-filled with the selected item's details for editing
@@ -888,7 +1005,7 @@ function closeDeleteModal() {
 }
 
 // Deletes the pantry or shopping item once the user confirms
-function confirmDeleteItem() {
+async function confirmDeleteItem() {
   if (pendingDeleteId === null) return;
 
   if (pendingDeleteType === "shopping") {
@@ -896,14 +1013,30 @@ function confirmDeleteItem() {
       return s.id === pendingDeleteId;
     });
     if (shopItem) {
-      shoppingItems = shoppingItems.filter(function (s) {
-        return s.id !== pendingDeleteId;
-      });
-      if (Number(document.getElementById("editShopItemId").value) === pendingDeleteId) {
-        closeShopForm();
+      if (isDeletingPantryItem) return;
+      const confirmBtn = document.getElementById("confirmDeleteBtn");
+      isDeletingPantryItem = true;
+      confirmBtn.disabled = true;
+      confirmBtn.textContent = "Deleting...";
+
+      try {
+        await fetchJson(`/api/shopping/${pendingDeleteId}`, {
+          method: "DELETE"
+        });
+        if (Number(document.getElementById("editShopItemId").value) === pendingDeleteId) {
+          closeShopForm();
+        }
+        showToast(`"${shopItem.name}" removed from shopping list.`);
+        closeDeleteModal();
+        await loadShoppingItems();
+        return;
+      } catch (error) {
+        // Friendly error toast already displayed by fetchJson()
+      } finally {
+        isDeletingPantryItem = false;
+        confirmBtn.disabled = false;
+        confirmBtn.textContent = "Yes, Delete";
       }
-      showToast(`"${shopItem.name}" removed from shopping list.`);
-      renderShoppingList();
     }
     closeDeleteModal();
     return;
@@ -914,35 +1047,54 @@ function confirmDeleteItem() {
   });
 
   if (item) {
-    pantryItems = pantryItems.filter(function (p) {
-      return p.id !== pendingDeleteId;
-    });
+    if (isDeletingPantryItem) return;
+    const confirmBtn = document.getElementById("confirmDeleteBtn");
+    isDeletingPantryItem = true;
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = "Deleting...";
 
-    // If the deleted item was currently open in the Edit form, close the form
-    if (Number(document.getElementById("editItemId").value) === pendingDeleteId) {
-      closePantryForm();
+    try {
+      await fetchJson(`/api/pantry/${pendingDeleteId}`, {
+        method: "DELETE"
+      });
+
+      // If the deleted item was currently open in the Edit form, close the form
+      if (Number(document.getElementById("editItemId").value) === pendingDeleteId) {
+        closePantryForm();
+      }
+
+      showToast(`"${item.name}" was deleted from your pantry.`);
+      closeDeleteModal();
+      await loadDashboard();
+      return;
+    } catch (error) {
+      // Friendly error toast already shown by fetchJson()
+    } finally {
+      isDeletingPantryItem = false;
+      confirmBtn.disabled = false;
+      confirmBtn.textContent = "Yes, Delete";
     }
-
-    showToast(`"${item.name}" was deleted from your pantry.`);
-    renderAll();
   }
 
   closeDeleteModal();
 }
 
-function markItemAsUsed(itemId) {
+async function markItemAsUsed(itemId) {
   const item = pantryItems.find(function (p) {
     return p.id === itemId;
   });
   if (!item) return;
 
-  pantryItems = pantryItems.filter(function (p) {
-    return p.id !== itemId;
-  });
-  itemsSavedCount++;
-
-  showToast(`Nice! Marked "${item.name}" as used before going to waste.`);
-  renderAll();
+  try {
+    await fetchJson(`/api/pantry/${itemId}`, {
+      method: "DELETE"
+    });
+    itemsSavedCount++;
+    showToast(`Nice! Marked "${item.name}" as used before going to waste.`);
+    await Promise.all([loadPantryItems(), loadDashboard()]);
+  } catch (error) {
+    // Friendly error toast already displayed by fetchJson()
+  }
 }
 
 // ---------------------- 7. SHOPPING LIST ACTIONS ----------------------
@@ -977,8 +1129,9 @@ function resetShopForm() {
   clearShopFormError();
 }
 
-function handleShoppingFormSubmit(event) {
+async function handleShoppingFormSubmit(event) {
   event.preventDefault();
+  if (isSavingShoppingItem) return;
   clearShopFormError();
 
   const editId = document.getElementById("editShopItemId").value;
@@ -997,30 +1150,49 @@ function handleShoppingFormSubmit(event) {
     return;
   }
 
-  if (editId) {
-    const idNumber = Number(editId);
-    const index = shoppingItems.findIndex(function (s) {
-      return s.id === idNumber;
-    });
-    if (index !== -1) {
-      shoppingItems[index].name = name;
-      shoppingItems[index].quantity = quantity;
-      shoppingItems[index].unit = unit;
-      showToast(`Updated "${name}" in shopping list.`);
-    }
-  } else {
-    shoppingItems.push({
-      id: nextShoppingId++,
-      name: name,
-      quantity: quantity,
-      unit: unit,
-      purchased: false
-    });
-    showToast(`Added "${name}" to your shopping list.`);
-  }
+  const submitBtn = document.getElementById("shopFormSubmitBtn");
+  isSavingShoppingItem = true;
+  submitBtn.disabled = true;
+  submitBtn.textContent = "Saving...";
 
-  closeShopForm();
-  renderShoppingList();
+  try {
+    if (editId) {
+      const idNumber = Number(editId);
+      const existing = shoppingItems.find(function (s) {
+        return s.id === idNumber;
+      });
+      await fetchJson(`/api/shopping/${editId}`, {
+        method: "PUT",
+        body: JSON.stringify({
+          name: name,
+          quantity: quantity,
+          unit: unit,
+          purchased: existing ? existing.purchased : false
+        })
+      });
+      showToast(`Updated "${name}" in shopping list.`);
+    } else {
+      await fetchJson("/api/shopping", {
+        method: "POST",
+        body: JSON.stringify({
+          name: name,
+          quantity: quantity,
+          unit: unit,
+          purchased: false
+        })
+      });
+      showToast(`Added "${name}" to your shopping list.`);
+    }
+
+    closeShopForm();
+    await loadShoppingItems();
+  } catch (error) {
+    showShopFormError(error.message);
+  } finally {
+    isSavingShoppingItem = false;
+    submitBtn.disabled = false;
+    submitBtn.textContent = "Save";
+  }
 }
 
 function startEditShoppingItem(itemId) {
@@ -1040,46 +1212,59 @@ function startEditShoppingItem(itemId) {
   document.getElementById("shoppingFormCard").scrollIntoView({ behavior: "smooth" });
 }
 
-function addMissingIngredients(recipeId) {
+async function addMissingIngredients(recipeId) {
   const recipe = sampleRecipes.find(function (r) {
     return r.id === recipeId;
   });
   if (!recipe) return;
 
   const matchInfo = evaluateRecipeMatch(recipe);
-  let addedCount = 0;
-
-  matchInfo.missingIngredients.forEach(function (ingName) {
-    const alreadyInList = shoppingItems.some(function (sItem) {
+  const toAdd = matchInfo.missingIngredients.filter(function (ingName) {
+    return !shoppingItems.some(function (sItem) {
       return sItem.name.toLowerCase() === ingName.toLowerCase() && !sItem.purchased;
     });
-
-    if (!alreadyInList) {
-      shoppingItems.push({
-        id: nextShoppingId++,
-        name: ingName,
-        quantity: 1,
-        unit: "pieces",
-        purchased: false
-      });
-      addedCount++;
-    }
   });
 
-  if (addedCount > 0) {
-    showToast(`Added ${addedCount} missing ingredient(s) to Shopping List.`);
-    renderShoppingList();
-  } else {
+  if (toAdd.length === 0) {
     showToast("Missing ingredients are already on your shopping list.");
+    return;
+  }
+
+  try {
+    await Promise.all(
+      toAdd.map(function (ingName) {
+        return fetchJson("/api/shopping", {
+          method: "POST",
+          body: JSON.stringify({
+            name: ingName,
+            quantity: 1,
+            unit: "pieces",
+            purchased: false
+          })
+        });
+      })
+    );
+    showToast(`Added ${toAdd.length} missing ingredient(s) to Shopping List.`);
+    await loadShoppingItems();
+  } catch (error) {
+    // Friendly error toast already displayed by fetchJson()
   }
 }
 
-function toggleShoppingItem(itemId) {
+async function toggleShoppingItem(itemId) {
   const item = shoppingItems.find(function (s) {
     return s.id === itemId;
   });
-  if (item) {
-    item.purchased = !item.purchased;
+  if (!item) return;
+
+  try {
+    await fetchJson(`/api/shopping/${itemId}/purchased`, {
+      method: "PATCH",
+      body: JSON.stringify({ purchased: !item.purchased })
+    });
+    await loadShoppingItems();
+  } catch (error) {
+    // Restore checkbox UI cleanly if the request fails
     renderShoppingList();
   }
 }
@@ -1097,16 +1282,25 @@ function requestDeleteShoppingItem(itemId) {
   document.getElementById("deleteConfirmModal").classList.remove("hidden");
 }
 
-function clearCheckedShoppingItems() {
-  const beforeCount = shoppingItems.length;
-  shoppingItems = shoppingItems.filter(function (s) {
-    return !s.purchased;
+async function clearCheckedShoppingItems() {
+  const purchasedItems = shoppingItems.filter(function (s) {
+    return s.purchased;
   });
-  const removed = beforeCount - shoppingItems.length;
-  if (removed > 0) {
-    showToast(`Cleared ${removed} purchased item(s).`);
+  if (purchasedItems.length === 0) return;
+
+  try {
+    await Promise.all(
+      purchasedItems.map(function (item) {
+        return fetchJson(`/api/shopping/${item.id}`, {
+          method: "DELETE"
+        });
+      })
+    );
+    showToast(`Cleared ${purchasedItems.length} purchased item(s).`);
+    await loadShoppingItems();
+  } catch (error) {
+    // Friendly error toast already displayed by fetchJson()
   }
-  renderShoppingList();
 }
 
 // ---------------------- 8. INITIALIZATION & EVENT LISTENERS ----------------------
@@ -1182,6 +1376,8 @@ document.addEventListener("DOMContentLoaded", function () {
   document.getElementById("cancelShopFormBtn").addEventListener("click", closeShopForm);
   document.getElementById("clearCheckedBtn").addEventListener("click", clearCheckedShoppingItems);
 
-  // Initial render of all sections with temporary sample data
+  // Initial render and live fetch for Dashboard, Pantry, and Shopping List from Java backend
   renderAll();
+  loadDashboard();
+  loadShoppingItems();
 });
