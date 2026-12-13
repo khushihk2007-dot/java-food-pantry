@@ -24,7 +24,7 @@
         <button class="close-menu-btn" id="closeMenuBtn" aria-label="Close menu">&times;</button>
       </div>
 
-      <!-- Six main navigation sections -->
+      <!-- Five main navigation sections (My Pantry & Expiry Tracker combined) -->
       <nav class="sidebar-nav" aria-label="Main Navigation">
         <button class="nav-link active" data-section="dashboard">
           <span class="nav-icon" aria-hidden="true">📊</span>
@@ -33,10 +33,6 @@
         <button class="nav-link" data-section="pantry">
           <span class="nav-icon" aria-hidden="true">🧺</span>
           <span>My Pantry</span>
-        </button>
-        <button class="nav-link" data-section="expiry">
-          <span class="nav-icon" aria-hidden="true">⏳</span>
-          <span>Expiry Tracker</span>
         </button>
         <button class="nav-link" data-section="use-first">
           <span class="nav-icon" aria-hidden="true">⚡</span>
@@ -129,7 +125,7 @@
             <div class="card">
               <div class="card-header">
                 <h3>Items Expiring Soon</h3>
-                <button class="btn btn-secondary btn-sm" data-goto="expiry">View All</button>
+                <button class="btn btn-secondary btn-sm" data-goto="pantry" data-expiry-filter="expiring">View All</button>
               </div>
               <div id="dashboardUseFirstList" class="mini-list">
                 <!-- Populated by JavaScript -->
@@ -144,21 +140,40 @@
             </div>
             <div class="quick-actions-buttons">
               <button class="btn btn-primary" data-goto="pantry" data-open-form="true">+ Add Pantry Item</button>
-              <button class="btn btn-secondary" data-goto="expiry">View Expiring Items</button>
+              <button class="btn btn-secondary" data-goto="pantry" data-expiry-filter="expiring">View Expiring Items</button>
               <button class="btn btn-outline" data-goto="shopping">View Shopping List</button>
             </div>
           </div>
         </section>
 
-        <!-- ==================== 2. MY PANTRY SECTION ==================== -->
+        <!-- ==================== 2. MY PANTRY & EXPIRY TRACKER SECTION ==================== -->
         <section class="page-section" id="section-pantry">
           <!-- Page Header Banner -->
           <div class="pantry-header-card">
             <div>
-              <h3 class="welcome-title">My Pantry</h3>
-              <p class="welcome-desc">Manage the food items stored in your pantry.</p>
+              <h3 class="welcome-title">My Pantry &amp; Expiry Tracker</h3>
+              <p class="welcome-desc">Manage the food items in your pantry and track freshness and expiry dates.</p>
             </div>
             <button type="button" class="btn btn-primary" id="openAddFormBtn">+ Add Food Item</button>
+          </div>
+
+          <!-- Three Expiry Summary Cards -->
+          <div class="summary-grid summary-grid-3">
+            <div class="summary-card card-fresh">
+              <div class="summary-label">Fresh</div>
+              <div class="summary-value" id="expiryFreshCount">0</div>
+              <div class="summary-hint">More than 3 days remaining</div>
+            </div>
+            <div class="summary-card card-warning">
+              <div class="summary-label">Expiring Soon</div>
+              <div class="summary-value" id="expirySoonCount">0</div>
+              <div class="summary-hint">0–3 days remaining</div>
+            </div>
+            <div class="summary-card card-expired">
+              <div class="summary-label">Expired</div>
+              <div class="summary-value" id="expiryExpiredCount">0</div>
+              <div class="summary-hint">Expiry date before today</div>
+            </div>
           </div>
 
           <!-- Add / Edit Food Item Form (hidden until Add Food Item or Edit is clicked) -->
@@ -227,21 +242,29 @@
             </form>
           </div>
 
-          <!-- Pantry Items Table -->
+          <!-- Combined Pantry & Expiry Items Table -->
           <div class="card">
             <div class="card-header table-header-bar">
-              <h3>Pantry Inventory</h3>
-              <div class="filter-controls">
-                <input type="text" id="pantrySearch" class="search-input" placeholder="Search food items..." />
-                <select id="pantryCategoryFilter" class="filter-select">
-                  <option value="all">All Categories</option>
-                  <option value="Dairy">Dairy</option>
-                  <option value="Vegetable">Vegetable</option>
-                  <option value="Fruit">Fruit</option>
-                  <option value="Grain">Grain</option>
-                  <option value="Packaged Food">Packaged Food</option>
-                  <option value="Other">Other</option>
-                </select>
+              <h3>Pantry Inventory &amp; Expiry Status</h3>
+              <div class="pantry-toolbar">
+                <div class="tab-group" id="expiryFilterTabs">
+                  <button type="button" class="tab-btn active" data-filter="all">All</button>
+                  <button type="button" class="tab-btn" data-filter="fresh">Fresh</button>
+                  <button type="button" class="tab-btn" data-filter="expiring">Expiring Soon</button>
+                  <button type="button" class="tab-btn" data-filter="expired">Expired</button>
+                </div>
+                <div class="filter-controls">
+                  <input type="text" id="pantrySearch" class="search-input" placeholder="Search food items..." />
+                  <select id="pantryCategoryFilter" class="filter-select">
+                    <option value="all">All Categories</option>
+                    <option value="Dairy">Dairy</option>
+                    <option value="Vegetable">Vegetable</option>
+                    <option value="Fruit">Fruit</option>
+                    <option value="Grain">Grain</option>
+                    <option value="Packaged Food">Packaged Food</option>
+                    <option value="Other">Other</option>
+                  </select>
+                </div>
               </div>
             </div>
 
@@ -254,6 +277,7 @@
                     <th>Quantity</th>
                     <th>Purchase Date</th>
                     <th>Expiry Date</th>
+                    <th>Days Remaining</th>
                     <th>Status</th>
                     <th>Actions</th>
                   </tr>
@@ -266,66 +290,7 @@
           </div>
         </section>
 
-        <!-- ==================== 3. EXPIRY TRACKER SECTION ==================== -->
-        <section class="page-section" id="section-expiry">
-          <div class="pantry-header-card">
-            <div>
-              <h3 class="welcome-title">Expiry Tracker</h3>
-              <p class="welcome-desc">Keep track of food freshness and expiry dates.</p>
-            </div>
-          </div>
-
-          <!-- Three Expiry Summary Cards -->
-          <div class="summary-grid summary-grid-3">
-            <div class="summary-card card-fresh">
-              <div class="summary-label">Fresh</div>
-              <div class="summary-value" id="expiryFreshCount">0</div>
-              <div class="summary-hint">More than 3 days remaining</div>
-            </div>
-            <div class="summary-card card-warning">
-              <div class="summary-label">Expiring Soon</div>
-              <div class="summary-value" id="expirySoonCount">0</div>
-              <div class="summary-hint">0–3 days remaining</div>
-            </div>
-            <div class="summary-card card-expired">
-              <div class="summary-label">Expired</div>
-              <div class="summary-value" id="expiryExpiredCount">0</div>
-              <div class="summary-hint">Expiry date before today</div>
-            </div>
-          </div>
-
-          <div class="card">
-            <div class="card-header table-header-bar">
-              <h3>Pantry Expiry Status</h3>
-              <div class="tab-group" id="expiryFilterTabs">
-                <button class="tab-btn active" data-filter="all">All</button>
-                <button class="tab-btn" data-filter="fresh">Fresh</button>
-                <button class="tab-btn" data-filter="expiring">Expiring Soon</button>
-                <button class="tab-btn" data-filter="expired">Expired</button>
-              </div>
-            </div>
-
-            <div class="table-wrapper">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>Food Item</th>
-                    <th>Category</th>
-                    <th>Quantity</th>
-                    <th>Expiry Date</th>
-                    <th>Days Remaining</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody id="expiryTableBody">
-                  <!-- Rows populated by JavaScript -->
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </section>
-
-        <!-- ==================== 4. USE FIRST SECTION ==================== -->
+        <!-- ==================== 3. USE FIRST SECTION ==================== -->
         <section class="page-section" id="section-use-first">
           <div class="info-banner">
             <div>
@@ -504,6 +469,6 @@
   </div>
 
   <!-- Link to our separate JavaScript file -->
-  <script src="js/script.js?v=2"></script>
+  <script src="js/script.js?v=3"></script>
 </body>
 </html>

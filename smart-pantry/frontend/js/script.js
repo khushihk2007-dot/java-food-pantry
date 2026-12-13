@@ -183,12 +183,8 @@ const sectionInfo = {
     subtitle: "Overview of your pantry inventory and expiry status"
   },
   pantry: {
-    title: "My Pantry",
-    subtitle: "Add, edit, search, and manage all food items in your kitchen"
-  },
-  expiry: {
-    title: "Expiry Tracker",
-    subtitle: "Keep track of food freshness and expiry dates."
+    title: "My Pantry & Expiry Tracker",
+    subtitle: "Manage food items, freshness, and expiry dates in one place"
   },
   "use-first": {
     title: "Use First",
@@ -293,11 +289,7 @@ function switchSection(sectionName) {
   // Refresh live data from the backend when switching sections
   if (sectionName === "dashboard") {
     loadDashboard();
-  } else if (
-    sectionName === "pantry" ||
-    sectionName === "expiry" ||
-    sectionName === "use-first"
-  ) {
+  } else if (sectionName === "pantry" || sectionName === "use-first") {
     loadPantryItems();
   } else if (sectionName === "recipes") {
     loadPantryItems();
@@ -325,10 +317,21 @@ function closeMobileSidebar() {
 function renderAll() {
   renderDashboard();
   renderPantryTable();
-  renderExpiryTracker();
   renderUseFirst();
   renderRecipes();
   renderShoppingList();
+}
+
+// Updates the active expiry filter tab (all, fresh, expiring, expired)
+function setExpiryFilter(filterKey) {
+  currentExpiryFilter = filterKey || "all";
+  document.querySelectorAll("#expiryFilterTabs .tab-btn").forEach(function (btn) {
+    if (btn.dataset.filter === currentExpiryFilter) {
+      btn.classList.add("active");
+    } else {
+      btn.classList.remove("active");
+    }
+  });
 }
 
 // Loads all pantry items from the Java backend (/api/pantry)
@@ -460,52 +463,13 @@ function renderDashboard() {
   }
 }
 
-// 5B. Render My Pantry Table
+// 5B. Render Combined My Pantry & Expiry Tracker Summary Cards and Table
 function renderPantryTable() {
   const tableBody = document.getElementById("pantryTableBody");
   const searchQuery = document.getElementById("pantrySearch").value.trim().toLowerCase();
   const categoryFilter = document.getElementById("pantryCategoryFilter").value;
 
-  const filteredItems = pantryItems.filter(function (item) {
-    const matchesSearch = item.name.toLowerCase().includes(searchQuery);
-    const matchesCategory = categoryFilter === "all" || item.category === categoryFilter;
-    return matchesSearch && matchesCategory;
-  });
-
-  if (filteredItems.length === 0) {
-    tableBody.innerHTML = '<tr><td colspan="7" class="empty-state">No matching pantry items found.</td></tr>';
-    return;
-  }
-
-  tableBody.innerHTML = filteredItems
-    .map(function (item) {
-      const days = getDaysRemaining(item.expiryDate);
-      const status = getExpiryStatus(days);
-      return `
-        <tr>
-          <td><strong>${escapeHtml(item.name)}</strong></td>
-          <td>${escapeHtml(item.category)}</td>
-          <td>${item.quantity} ${escapeHtml(item.unit)}</td>
-          <td>${item.purchaseDate}</td>
-          <td>${item.expiryDate}</td>
-          <td><span class="badge ${status.badgeClass}">${status.label}</span></td>
-          <td>
-            <div class="action-buttons">
-              <button class="btn btn-secondary btn-sm" onclick="startEditItem(${item.id})">Edit</button>
-              <button class="btn btn-danger btn-sm" onclick="requestDeletePantryItem(${item.id})">Delete</button>
-            </div>
-          </td>
-        </tr>
-      `;
-    })
-    .join("");
-}
-
-// 5C. Render Expiry Tracker Summary Cards and Table
-function renderExpiryTracker() {
-  const tableBody = document.getElementById("expiryTableBody");
-
-  // Calculate Fresh, Expiring Soon, and Expired counts from pantryItems
+  // Update Fresh, Expiring Soon, and Expired summary card counts
   let freshCount = 0;
   let expiringSoonCount = 0;
   let expiredCount = 0;
@@ -521,19 +485,22 @@ function renderExpiryTracker() {
   document.getElementById("expirySoonCount").textContent = expiringSoonCount;
   document.getElementById("expiryExpiredCount").textContent = expiredCount;
 
-  // Sort items so the earliest expiry dates appear at the top
-  const sortedItems = pantryItems.slice().sort(function (a, b) {
-    return getDaysRemaining(a.expiryDate) - getDaysRemaining(b.expiryDate);
-  });
-
-  const filteredItems = sortedItems.filter(function (item) {
-    if (currentExpiryFilter === "all") return true;
-    const status = getExpiryStatus(getDaysRemaining(item.expiryDate));
-    return status.key === currentExpiryFilter;
-  });
+  // Sort items nearest expiry first, then apply search, category, and expiry filters together
+  const filteredItems = pantryItems
+    .slice()
+    .sort(function (a, b) {
+      return getDaysRemaining(a.expiryDate) - getDaysRemaining(b.expiryDate);
+    })
+    .filter(function (item) {
+      const matchesSearch = item.name.toLowerCase().includes(searchQuery);
+      const matchesCategory = categoryFilter === "all" || item.category === categoryFilter;
+      const status = getExpiryStatus(getDaysRemaining(item.expiryDate));
+      const matchesExpiry = currentExpiryFilter === "all" || status.key === currentExpiryFilter;
+      return matchesSearch && matchesCategory && matchesExpiry;
+    });
 
   if (filteredItems.length === 0) {
-    tableBody.innerHTML = '<tr><td colspan="6" class="empty-state">No pantry items found in this expiry category.</td></tr>';
+    tableBody.innerHTML = '<tr><td colspan="8" class="empty-state">No matching pantry items found.</td></tr>';
     return;
   }
 
@@ -546,9 +513,16 @@ function renderExpiryTracker() {
           <td><strong>${escapeHtml(item.name)}</strong></td>
           <td>${escapeHtml(item.category)}</td>
           <td>${item.quantity} ${escapeHtml(item.unit)}</td>
+          <td>${item.purchaseDate}</td>
           <td>${item.expiryDate}</td>
           <td>${formatDaysText(days)}</td>
           <td><span class="badge ${status.badgeClass}">${status.label}</span></td>
+          <td>
+            <div class="action-buttons">
+              <button class="btn btn-secondary btn-sm" onclick="startEditItem(${item.id})">Edit</button>
+              <button class="btn btn-danger btn-sm" onclick="requestDeletePantryItem(${item.id})">Delete</button>
+            </div>
+          </td>
         </tr>
       `;
     })
@@ -1317,6 +1291,9 @@ document.addEventListener("DOMContentLoaded", function () {
   // Sidebar navigation button listeners
   document.querySelectorAll(".nav-link").forEach(function (btn) {
     btn.addEventListener("click", function () {
+      if (btn.dataset.section === "pantry") {
+        setExpiryFilter("all");
+      }
       switchSection(btn.dataset.section);
     });
   });
@@ -1324,6 +1301,9 @@ document.addEventListener("DOMContentLoaded", function () {
   // Quick navigation buttons inside Dashboard cards
   document.querySelectorAll("[data-goto]").forEach(function (btn) {
     btn.addEventListener("click", function () {
+      if (btn.dataset.goto === "pantry") {
+        setExpiryFilter(btn.dataset.expiryFilter || "all");
+      }
       switchSection(btn.dataset.goto);
       if (btn.dataset.openForm === "true") {
         openAddFoodForm();
@@ -1345,15 +1325,11 @@ document.addEventListener("DOMContentLoaded", function () {
   document.getElementById("cancelDeleteBtn").addEventListener("click", closeDeleteModal);
   document.getElementById("confirmDeleteBtn").addEventListener("click", confirmDeleteItem);
 
-  // Expiry Tracker filter tabs
+  // Expiry status filter tabs inside My Pantry
   document.querySelectorAll("#expiryFilterTabs .tab-btn").forEach(function (btn) {
     btn.addEventListener("click", function () {
-      document.querySelectorAll("#expiryFilterTabs .tab-btn").forEach(function (b) {
-        b.classList.remove("active");
-      });
-      btn.classList.add("active");
-      currentExpiryFilter = btn.dataset.filter;
-      renderExpiryTracker();
+      setExpiryFilter(btn.dataset.filter);
+      renderPantryTable();
     });
   });
 
